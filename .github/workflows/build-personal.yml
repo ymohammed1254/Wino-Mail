@@ -1,0 +1,66 @@
+name: Build personal installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [personal-build]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build Debug MSIX (x64)
+        shell: pwsh
+        run: |
+          dotnet build src/Wino.Mail.WinUI/Wino.Mail.WinUI.csproj -c Debug `
+            -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:AppxBundle=Never `
+            -p:UapAppxPackageBuildMode=SideloadOnly `
+            -p:AppxPackageSigningEnabled=false `
+            -p:AppxSymbolPackageEnabled=false `
+            -p:GenerateTestArtifacts=false `
+            -p:AppxPackageDir="$env:GITHUB_WORKSPACE\out\"
+
+      - name: Sign package with a personal certificate
+        shell: pwsh
+        run: |
+          $msix = Get-ChildItem out -Recurse -Filter *.msix | Select-Object -First 1
+          if (-not $msix) { throw "No .msix was produced" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
+          $entry = $zip.Entries | Where-Object FullName -eq 'AppxManifest.xml'
+          $xml = [xml](New-Object IO.StreamReader($entry.Open())).ReadToEnd()
+          $zip.Dispose()
+          $publisher = $xml.Package.Identity.Publisher
+          Write-Host "Publisher: $publisher"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature `
+            -FriendlyName "Wino personal build" -CertStoreLocation Cert:\CurrentUser\My `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pwd = ConvertTo-SecureString -String "wino" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath cert.pfx -Password $pwd | Out-Null
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Export-Certificate -Cert $cert -FilePath dist\WinoPersonal.cer | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object FullName -match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /f cert.pfx /p wino $msix.FullName
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          Copy-Item $msix.FullName dist\WinoMail.msix
+          Get-ChildItem out -Recurse -Filter *.msix -Exclude $msix.Name | Out-Null
+          @'
+          # Run in PowerShell as Administrator, from the folder you extracted
+          Import-Certificate -FilePath .\WinoPersonal.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+          Add-AppxPackage -Path .\WinoMail.msix
+          '@ | Set-Content dist\install.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinoMail-installer
+          path: dist/

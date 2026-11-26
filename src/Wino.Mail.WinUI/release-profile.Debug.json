@@ -3,10 +3,10 @@
   "PackageName": "WinoMail.Debug",
   "Publisher": "CN=51FBDAF3-E212-4149-89A2-A2636B3BC911",
   "DisplayNames": {
-    "Mail": "Wino Mail (Debug)",
-    "Calendar": "Wino Calendar (Debug)",
-    "People": "Wino People (Debug)",
-    "Tasks": "Wino To Do (Debug)"
+    "Mail": "Mail",
+    "Calendar": "Calendar",
+    "People": "People",
+    "Tasks": "To Do"
   },
   "NotificationActivatorIds": {
     "Mail": "db7c9526-ea72-493f-a264-386f15c6673a",
